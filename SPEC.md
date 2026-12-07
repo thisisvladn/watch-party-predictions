@@ -89,8 +89,9 @@ It opens from a private link and works on a phone. The host can:
 - The host can copy the link, replace it if it leaks, block new players, and remove anyone. People who already joined stay in when the link changes.
 - Search engines are asked not to list the page.
 - The server never sends one player's answers to another before the show starts.
-- The host page doesn't show answers before then either. The host could still log in as someone with their PIN, which is an accepted tradeoff.
-- Host actions require the private link's secret key, which is checked on the server.
+- The host page doesn't show answers before then either.
+- Host actions require the private link's secret key, which is checked on the server. Use a long random key.
+- After 5 wrong PINs for a name, that name is locked for 15 minutes.
 - Names and write-in answers are always shown as plain text.
 
 ## Tech

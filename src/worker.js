@@ -95,7 +95,10 @@ export class Game extends DurableObject {
 
   isHost(key) {
     const want = this.meta.room === 'live' ? this.env.HOST_KEY : this.env.TEST_HOST_KEY;
-    return Boolean(want) && typeof key === 'string' && key === want;
+    if (!want || typeof key !== 'string') return false;
+    const a = new TextEncoder().encode(key), b = new TextEncoder().encode(want);
+    // Constant-time, so response timing reveals nothing about the key.
+    return a.length === b.length && crypto.subtle.timingSafeEqual(a, b);
   }
 
   playerBy(token) {
@@ -224,11 +227,11 @@ export class Game extends DurableObject {
     if (!/^\d{4}$/.test(pin)) throw new Oops('Your PIN needs to be 4 digits.');
     const key = name.toLowerCase();
     const f = this.fails.get(key);
-    if (f && f.n >= 8 && Date.now() - f.at < 60000) throw new Oops('Too many tries. Wait a minute, or ask the host for your PIN.');
+    if (f && f.n >= 5 && Date.now() - f.at < 900000) throw new Oops('Too many tries. Wait 15 minutes, or ask the host for your PIN.');
     let p = this.players.find((x) => x.name.toLowerCase() === key);
     if (p) {
       if (p.pin !== pin) {
-        this.fails.set(key, { n: (f && Date.now() - f.at < 60000 ? f.n : 0) + 1, at: Date.now() });
+        this.fails.set(key, { n: (f && Date.now() - f.at < 900000 ? f.n : 0) + 1, at: Date.now() });
         throw new Oops(`${p.name} already joined with a different PIN. If that's you, ask the host for your PIN.`);
       }
       this.fails.delete(key);
