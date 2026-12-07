@@ -1,0 +1,17 @@
+{
+  "name": "watch-party-predictions",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "test": "node --test",
+    "deploy": "wrangler deploy",
+    "questions": "python3 tools/make-questions.py"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  },
+  "dependencies": {
+    "htm": "^3.1.1"
+  }
+}

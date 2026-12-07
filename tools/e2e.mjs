@@ -1,0 +1,56 @@
+// Plays a whole night against the local test game: node tools/e2e.mjs
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const base = process.argv[2] || 'http://localhost:8787';
+const key = process.env.TEST_HOST_KEY || fs.readFileSync(new URL('../.dev.vars', import.meta.url), 'utf8').match(/TEST_HOST_KEY=(\S+)/)[1];
+const post = async (a, b, k) => (await fetch(`${base}/api/test/${a}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(k && { 'x-host-key': k }) }, body: JSON.stringify(b || {}) })).json();
+const host = async (a, b) => { const r = await post(a, b, key); assert.ok(r.ok, `${a}: ${r.error}`); return r; };
+const look = (token, h) => new Promise((ok, no) => { const ws = new WebSocket(`${base.replace('http', 'ws')}/api/test/ws`); ws.onopen = () => ws.send(JSON.stringify({ hi: 1, token, host: h })); ws.onmessage = (e) => { const v = JSON.parse(e.data); if (v.locked || (v.questions && (!token || v.me))) { ws.close(); ok({ v, raw: e.data }); } }; setTimeout(() => no(new Error('no update')), 5000); });
+const ok = (name) => console.log('ok  ' + name);
+
+await host('reset');
+const code = (await look(null, key)).v.invite;
+const T = {};
+for (const n of ['Ana', 'Bo', 'Cy', 'Di', 'Ed', 'Flo']) T[n] = (await post('join', { code, name: n, pin: '4821', icon: { a: 'duck', c: 'red' } })).token;
+let { v } = await look(T.Ana);
+const goty = v.questions[0], soul = v.questions.find((q) => q.writeIn), num = v.questions.find((q) => q.type === 'number');
+const [a, b, c] = goty.options.map((o) => o.id);
+assert.equal(v.questions.filter((q) => q.group === 'award').length, 30); ok('30 awards, plus ' + (v.questions.length - 30) + ' bonus questions');
+for (const [n, o] of Object.entries({ Ana: a, Bo: b, Cy: b, Di: b, Ed: c })) assert.ok((await post('answer', { token: T[n], qid: goty.id, a: { o } })).ok);
+await post('answer', { token: T.Ana, qid: soul.id, a: { w: 'A <b>haunted</b> toaster' } });
+await post('answer', { token: T.Bo, qid: soul.id, a: { o: soul.options[0].id } });
+await post('answer', { token: T.Ana, qid: num.id, a: { n: 3 } }); await post('answer', { token: T.Bo, qid: num.id, a: { n: 7 } });
+
+const spy = await look(T.Bo);
+assert.ok(!spy.raw.includes('haunted') && !spy.raw.includes('4821') && spy.v.players.every((p) => !p.answers)); ok("before the show, nobody receives other players' answers or PINs");
+const hv = await look(null, key);
+assert.ok(hv.v.pins && !hv.raw.includes('haunted')); ok('the host sees PINs but not answers');
+assert.ok(!(await look(null, 'wrong')).v.pins && !(await post('phase', { to: 'show' }, 'wrong')).ok && !(await post('phase', { to: 'show' })).ok); ok('host actions need the real key');
+assert.ok(!(await post('join', { code, name: 'ana', pin: '0001' })).ok && (await post('join', { code, name: ' ANA ', pin: '4821' })).token === T.Ana); ok('same name and PIN get back in, a wrong PIN does not');
+assert.ok(!(await post('result', { qid: goty.id, correct: [a] }, key)).ok); ok('no winners before the show');
+
+await host('phase', { to: 'show' });
+const stranger = await look(null, null);
+assert.deepEqual(Object.keys(stranger.v).sort(), ['locked', 'now']); ok('a stranger who opens the page gets no names, picks or questions');
+assert.ok(!(await post('join', { name: 'Stranger', pin: '1111' })).ok && !(await post('join', { name: 'Stranger', pin: '1111', code: 'guess' })).ok && !(await post('join', { name: 'Ana', pin: '4821' })).ok); ok('nobody joins without the invite code, even with a real name and PIN');
+await host('door', { closed: true }); assert.ok(!(await post('join', { code, name: 'Friend', pin: '1111' })).ok && (await post('join', { code, name: 'Ana', pin: '4821' })).ok); await host('door', { closed: false }); ok('blocking new players keeps existing ones in');
+await host('result', { qid: goty.id, correct: [a] });
+let s = (await look(T.Ana)).v.scores.total;
+const id = Object.fromEntries((await look(T.Ana)).v.players.map((p) => [p.name, p.id]));
+assert.equal(s[id.Ana].pts, 3); ok('the only correct answer scores 3');
+assert.ok(!(await post('answer', { token: T.Flo, qid: goty.id, a: { o: a } })).ok); ok('a decided award is closed');
+const late = (await post('join', { code, name: 'Late Gus', pin: '1111' })).token;
+assert.ok((await post('answer', { token: late, qid: v.questions[1].id, a: { o: v.questions[1].options[0].id } })).ok); ok('a latecomer can vote on the rest');
+await host('undo', { qid: goty.id }); assert.equal((await look(T.Ana)).v.scores.total[id.Ana].pts, 0);
+await host('result', { qid: goty.id, correct: [b] }); s = (await look(T.Ana)).v.scores.total;
+assert.deepEqual([s[id.Ana].pts, s[id.Bo].pts], [0, 1]); ok('undo corrects every score');
+await host('result', { qid: soul.id, writeins: [id.Ana], correct: [] }); assert.ok((await look(T.Ana)).v.scores.total[id.Ana].pts > 0); ok('the host can accept a written answer');
+await host('result', { qid: num.id, n: 4 }); assert.ok((await look(T.Ana)).v.scores.byQ[num.id].right.includes(id.Ana)); ok('the closest number wins');
+await host('random'); await host('phase', { to: 'recap' });
+const r = (await look(T.Ana)).v.recaps;
+assert.ok(r.length === 7 && r.every((x) => x.prizes.length)); ok('everyone gets a recap and a prize');
+for (const x of r) console.log('    ' + x.name.padEnd(9), x.pts, x.prizes.map((z) => `${z.name} (${z.why})`).join(' | '));
+await host('phase', { to: 'podium' }); assert.ok((await look(T.Ana)).v.podiumAt); ok('podium starts');
+await host('invite'); const code2 = (await look(null, key)).v.invite;
+assert.ok(code2 !== code && !(await post('join', { code, name: 'Old Link', pin: '1111' })).ok && (await look(T.Ana)).v.me); ok('a new link kills the old one, and players stay in');
+await host('reset'); const f = (await look(null, key)).v; assert.ok(f.players.length === 0 && f.phase === 'voting' && !Object.keys(f.results).length); ok('reset clears the test game');

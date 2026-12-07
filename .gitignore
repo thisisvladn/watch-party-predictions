@@ -1,0 +1,7 @@
+node_modules
+.wrangler
+.dev.vars
+.live-keys*.json
+art/
+public/art/
+.DS_Store
